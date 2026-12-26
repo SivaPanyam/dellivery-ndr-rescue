@@ -128,6 +128,10 @@ def _extract_token(authorization: str = "", x_ops_token: str = "") -> str:
     return x_ops_token.strip()
 
 
+def _secret_eq(a: str, b: str) -> bool:
+    return bool(a and b) and hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
 def _csv_safe(value: object) -> str:
     s = str("" if value is None else value)
     if not s:
@@ -269,6 +273,7 @@ async def create(awb: str, key: str, n: dict | None = None, fresh: bool = True) 
 
 
 async def reply(cid: str, text: str) -> list[str]:
+    load(cid)
     async with locks[cid]:
         c = load(cid)
 
@@ -290,10 +295,11 @@ async def reply(cid: str, text: str) -> list[str]:
                 {"conv_id": c["id"], "awb": c["awb"], "action": action, "status": "pending"},
             )
 
+        tms_client = None if (c["opted_out"] or c["state"] in ("human", "closed")) else tms_for(c)
         out = await agent.handle(
             c,
             text,
-            tms_for(c),
+            tms_client,
             on_write=on_write,
             on_write_error=on_write_error,
         )
@@ -379,6 +385,14 @@ async def process_pending_writes(
                             idem_key=row["idem_key"][:12],
                             source="dlq_retry",
                         )
+                        if (
+                            row["action"] != "opt-out"
+                            and c.get("state") == "human"
+                            and not db.has_unfinished_writes(conv_id)
+                        ):
+                            c["state"] = "done"
+                            c["outcome"] = agent.summary(c)
+                            c["resolved_at"] = time.time()
                         db.save_conv(c)
                 summary["succeeded"] += 1
                 bus.publish(
@@ -473,8 +487,11 @@ async def background() -> None:
         try:
             key = os.getenv("TMS_API_KEY")
             if key and os.getenv("POLL") == "1" and time.time() - last > 300:
-                last = time.time()
-                await poll(key)
+                try:
+                    await poll(key)
+                    last = time.time()
+                except Exception as e:
+                    log_event("poll_error", err=type(e).__name__, detail=str(e))
             await process_pending_writes()
             for row in db.all_convs():
                 voice_info: tuple[str, str, str, str] | None = None
@@ -494,17 +511,27 @@ async def background() -> None:
                         db.save_conv(c)
                 if voice_info is not None:
                     v_id, v_cid, v_awb, v_lang = voice_info
-                    await voice_provider.place_call(
-                        call_id=v_id,
-                        conv_id=v_cid,
-                        awb=v_awb,
-                        lang=v_lang,
-                        script_key="ndr_no_reply",
-                    )
-                    bus.publish(
-                        "voice_updated",
-                        {"call_id": v_id, "conv_id": v_cid, "awb": v_awb, "status": "queued"},
-                    )
+                    try:
+                        await voice_provider.place_call(
+                            call_id=v_id,
+                            conv_id=v_cid,
+                            awb=v_awb,
+                            lang=v_lang,
+                            script_key="ndr_no_reply",
+                        )
+                        bus.publish(
+                            "voice_updated",
+                            {"call_id": v_id, "conv_id": v_cid, "awb": v_awb, "status": "queued"},
+                        )
+                    except Exception as e:
+                        log_event(
+                            "voice_call_error",
+                            call_id=v_id,
+                            conv_id=v_cid,
+                            awb=v_awb,
+                            err=type(e).__name__,
+                            detail=str(e),
+                        )
                 if mutated:
                     bus.publish(
                         "conv_updated",
@@ -546,7 +573,7 @@ def hooks() -> None:
 def ops(authorization: str = Header(""), x_ops_token: str = Header("")) -> None:
     expected = os.getenv("OPS_TOKEN", "")
     token = _extract_token(authorization, x_ops_token)
-    if not expected or not token or not hmac.compare_digest(token, expected):
+    if not _secret_eq(token, expected):
         raise HTTPException(401)
 
 
@@ -554,10 +581,8 @@ def metrics_auth(authorization: str = Header(""), x_ops_token: str = Header(""))
     if os.getenv("METRICS_PUBLIC") == "1":
         return
     expected = os.getenv("OPS_TOKEN", "")
-    if not expected:
-        return
     token = _extract_token(authorization, x_ops_token)
-    if not token or not hmac.compare_digest(token, expected):
+    if not _secret_eq(token, expected):
         raise HTTPException(401)
 
 
@@ -669,15 +694,25 @@ def chat_get(cid: str):
 
 @app.post("/api/chat/{cid}")
 async def chat_post(cid: str, b: MessageRequest):
-    return {"replies": await reply(cid, b.text[:1000])}
+    load(cid)
+    return {"replies": await reply(cid, b.text)}
 
 
 async def _ingest_webhook(secret: str, b: dict) -> dict:
     key = os.getenv("TMS_API_KEY")
     expected = os.getenv("WEBHOOK_SECRET", "")
-    if not key or not expected or not hmac.compare_digest(secret, expected):
+    if not key or not _secret_eq(secret, expected):
         raise HTTPException(404)
-    n = b.get("data") or b.get("ndr") or b
+    if not isinstance(b, dict):
+        raise HTTPException(400, "invalid payload")
+    if "data" in b and b.get("data") is not None:
+        n = b.get("data")
+    elif "ndr" in b and b.get("ndr") is not None:
+        n = b.get("ndr")
+    else:
+        n = b
+    if not isinstance(n, dict):
+        raise HTTPException(400, "invalid payload")
     awb = n.get("awb")
     if not awb:
         raise HTTPException(400, "missing awb")
@@ -704,7 +739,7 @@ async def webhook_voice(
     x_webhook_secret: str = Header(""),
 ):
     expected = os.getenv("VOICE_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET") or ""
-    if not expected or not hmac.compare_digest(x_webhook_secret, expected):
+    if not _secret_eq(x_webhook_secret, expected):
         raise HTTPException(404)
 
     vc = db.get_voice_call(b.call_id)
@@ -913,24 +948,23 @@ def ops_one(cid: str):
 
 @app.post("/api/ops/{cid}/takeover", dependencies=[Depends(ops)])
 async def takeover(cid: str, body: TakeoverRequest = Body(default_factory=TakeoverRequest)):
+    load(cid)
+    clean_text = (body.text or "").strip()
     async with locks[cid]:
         c = load(cid)
         if c["opted_out"]:
-            if body.text:
+            if c["state"] != "closed":
                 c["state"] = "closed"
                 db.save_conv(c)
                 bus.publish("conv_updated", {"conv_id": c["id"], "awb": c["awb"], "state": c["state"]})
-                return {"ok": True, "sent": False, "reason": "opted_out"}
-            agent.event(c, "takeover")
-            db.save_conv(c)
-            bus.publish("takeover", {"conv_id": c["id"], "awb": c["awb"], "state": c["state"], "sent": False})
-            bus.publish("conv_updated", {"conv_id": c["id"], "awb": c["awb"], "state": c["state"]})
-            return {"ok": True, "sent": False}
+            return {"ok": True, "sent": False, "reason": "opted_out"}
+        if c["state"] in ("done", "closed"):
+            return {"ok": True, "sent": False, "reason": c["state"]}
         c["state"] = "human"
         agent.event(c, "takeover")
         sent = False
-        if body.text:
-            c["messages"].append({"from": "ops", "text": body.text, "at": time.time()})
+        if clean_text:
+            c["messages"].append({"from": "ops", "text": clean_text, "at": time.time()})
             agent.event(c, "ops_message")
             sent = True
         db.save_conv(c)
@@ -939,53 +973,25 @@ async def takeover(cid: str, body: TakeoverRequest = Body(default_factory=Takeov
     return {"ok": True, "sent": sent}
 
 
-_CHAT_LAUNCHER_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Dellivery Customer Chat</title>
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:14px/1.45 system-ui,-apple-system,sans-serif;background:#efeae2;color:#111b21}
-  .card{width:min(420px,92vw);background:#fff;border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.1);overflow:hidden}
-  .hdr{background:#075e54;color:#fff;padding:16px 18px;font-weight:600;font-size:16px}
-  form{padding:18px;display:flex;flex-direction:column;gap:12px}
-  p{margin:0;color:#54656f;font-size:13px}
-  input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #d1d7db}
-  button{background:#075e54;color:#fff;border-color:#075e54;font-weight:600;cursor:pointer}
-</style>
-</head>
-<body>
-<div class="card">
-  <div class="hdr">Dellivery Delivery Assistant</div>
-  <form id="goForm">
-    <p>Enter your conversation ID from your delivery link to open your chat.</p>
-    <input id="cidIn" placeholder="Conversation ID" required autocomplete="off">
-    <button type="submit">Open Chat</button>
-  </form>
-</div>
-<script>
-document.getElementById('goForm').onsubmit = e => {
-  e.preventDefault();
-  const v = document.getElementById('cidIn').value.trim();
-  if (v) location.href = '/chat/' + encodeURIComponent(v);
-};
-</script>
-</body>
-</html>"""
-
-
 @app.get("/chat", response_class=HTMLResponse)
 def chat_launcher():
-    return _CHAT_LAUNCHER_HTML
+    return HTMLResponse(
+        content=_CHAT_PATH.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/chat/{cid}", response_class=HTMLResponse)
 def chat_page(cid: str):
-    return _CHAT_PATH.read_text(encoding="utf-8")
+    return HTMLResponse(
+        content=_CHAT_PATH.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
 def page():
-    return _UI_PATH.read_text(encoding="utf-8")
+    return HTMLResponse(
+        content=_UI_PATH.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )

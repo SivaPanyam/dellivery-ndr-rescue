@@ -269,12 +269,12 @@ def test_address_edge_cases_done_closed_and_stop_failure():
         assert c["state"] == "confirm" and "Flat 302" in r2[0] and "SBI ATM" in r2[0]
         # While in confirm, sending "yes, change address to ... 41102" must reject bad pin, not commit
         r3 = await agent.handle(c, "yes, change address to Flat 9, New Road, pin 41102", tms)
-        assert r3 == [agent.T["en"]["bad_pin"]] and c["state"] == "ask_addr"
+        assert r3 == [agent.T[c["lang"]]["bad_pin"]] and c["state"] == "ask_addr"
         # Re-valid address then reject in confirm -> returns to ask_addr
         await agent.handle(c, "Flat 9, New Road, near Temple, pin 411021", tms)
         assert c["state"] == "confirm"
         r4 = await agent.handle(c, "no", tms)
-        assert c["state"] == "ask_addr" and r4 == [agent.T["en"]["ask_addr"]]
+        assert c["state"] == "ask_addr" and r4 == [agent.T[c["lang"]]["ask_addr"]]
 
         # Done guard: chatter doesn't mutate, new action hands to human
         c_done = dict(

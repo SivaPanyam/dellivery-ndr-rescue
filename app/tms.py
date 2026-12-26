@@ -45,6 +45,15 @@ def reset_rate_limits() -> None:
     _windows.clear()
 
 
+def _safe_int(val: object) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_retry_after(value: str | None, default: float = 5.0, cap: float = 65.0) -> float:
     if value is None or not str(value).strip():
         return default
@@ -99,9 +108,17 @@ class TMS:
         )
 
     async def _throttle(self, limit: int) -> None:
-        w = _windows[(self.base_url, self.key)]
+        key = (self.base_url, self.key)
         while True:
             now = time.monotonic()
+            if len(_windows) > 32:
+                stale = [
+                    k for k, dq in list(_windows.items())
+                    if k != key and (not dq or now - dq[-1] > 60)
+                ]
+                for k in stale:
+                    _windows.pop(k, None)
+            w = _windows[key]
             while w and now - w[0] > 60:
                 w.popleft()
             if len(w) < limit:
@@ -281,8 +298,8 @@ class TMS:
             next_cur = d.get("next_cursor") if d.get("next_cursor") is not None else d.get("cursor")
             next_page = d.get("next_page")
             has_more = d.get("has_more")
-            total_pages = d.get("total_pages")
-            total = d.get("total")
+            total_pages_int = _safe_int(d.get("total_pages"))
+            total_int = _safe_int(d.get("total"))
             if next_cur:
                 token = ("cursor", str(next_cur))
                 if token in seen_tokens:
@@ -299,8 +316,8 @@ class TMS:
             elif has_more is True or (
                 isinstance(page, int)
                 and (
-                    (total_pages is not None and page < int(total_pages))
-                    or (total is not None and page * per_page < int(total) and bool(items))
+                    (total_pages_int is not None and page < total_pages_int)
+                    or (total_int is not None and page * per_page < total_int and bool(items))
                 )
             ):
                 if not isinstance(page, int):

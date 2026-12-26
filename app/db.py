@@ -327,6 +327,15 @@ class Database:
                 counts[str(status)] = int(cnt)
         return counts
 
+    def has_unfinished_writes(self, conv_id: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM pending_writes "
+                "WHERE conv_id=? AND status IN ('pending', 'dead_letter') LIMIT 1",
+                (conv_id,),
+            ).fetchone()
+            return bool(row)
+
     def queue_voice_call(
         self,
         conv_id: str,

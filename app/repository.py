@@ -71,6 +71,8 @@ class Repository(Protocol):
 
     def dlq_counts(self) -> dict[str, int]: ...
 
+    def has_unfinished_writes(self, conv_id: str) -> bool: ...
+
     def queue_voice_call(
         self,
         conv_id: str,

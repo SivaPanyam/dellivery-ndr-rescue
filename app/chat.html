@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dellivery Customer Chat</title>
 <style>
+  [hidden]{display:none !important}
   :root{
     --wa-dark:#075e54;
     --wa-teal:#128c7e;
@@ -93,6 +94,16 @@
       radial-gradient(rgba(17,27,33,.03) 1px, transparent 1px);
     background-size:24px 24px;
     background-position:0 0,12px 12px;
+  }
+  .chat-empty{
+    margin:auto;
+    padding:10px 14px;
+    border-radius:10px;
+    background:rgba(255,255,255,.85);
+    color:var(--wa-muted);
+    font-size:13px;
+    text-align:center;
+    box-shadow:0 1px 1px rgba(11,20,26,.08);
   }
   .bubble{
     max-width:82%;
@@ -185,7 +196,8 @@
     cursor:pointer;
   }
   .composer button:disabled,.composer input:disabled{opacity:.55;cursor:not-allowed}
-  .launcher{padding:20px;display:flex;flex-direction:column;gap:12px}
+  .launcher{padding:20px;display:flex;flex-direction:column;gap:12px;flex:1}
+  .launcher p{margin:0;color:var(--wa-muted);font-size:13px}
   .launcher input,.launcher button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--wa-line)}
   .launcher button{background:var(--wa-dark);color:#fff;border-color:var(--wa-dark);font-weight:600;cursor:pointer}
 </style>
@@ -207,27 +219,29 @@
   <div id="banner" class="banner" hidden></div>
 
   <div id="launcherBox" class="launcher" hidden>
-    <p>Enter your conversation ID to continue your delivery chat.</p>
+    <p>Enter your conversation ID from your delivery link to continue your chat.</p>
     <form id="launchForm" style="display:flex;flex-direction:column;gap:10px">
       <input id="launchCid" placeholder="Conversation ID" required autocomplete="off">
       <button type="submit">Open Chat</button>
     </form>
   </div>
 
-  <main id="chatList" class="chat-bg" aria-live="polite"></main>
+  <main id="chatList" class="chat-bg" aria-live="polite">
+    <div class="chat-empty">Loading conversation...</div>
+  </main>
 
   <div id="chips" class="chips">
-    <button type="button" class="chip" data-send="Morning">Morning</button>
-    <button type="button" class="chip" data-send="Afternoon">Afternoon</button>
-    <button type="button" class="chip" data-send="Evening">Evening</button>
-    <button type="button" class="chip" data-send="yes">Confirm</button>
-    <button type="button" class="chip" data-send="no">Change</button>
-    <button type="button" class="chip stop" data-send="STOP">STOP</button>
+    <button type="button" class="chip" data-send="Morning" disabled>Morning</button>
+    <button type="button" class="chip" data-send="Afternoon" disabled>Afternoon</button>
+    <button type="button" class="chip" data-send="Evening" disabled>Evening</button>
+    <button type="button" class="chip" data-send="yes" disabled>Confirm</button>
+    <button type="button" class="chip" data-send="no" disabled>Change</button>
+    <button type="button" class="chip stop" data-send="STOP" disabled>STOP</button>
   </div>
 
   <form id="comp" class="composer">
-    <input id="msgIn" placeholder="Type a message" maxlength="1000" autocomplete="off" required>
-    <button id="sendBtn" type="submit">Send</button>
+    <input id="msgIn" placeholder="Type a message" maxlength="2000" autocomplete="off" required disabled>
+    <button id="sendBtn" type="submit" disabled>Send</button>
   </form>
 </div>
 
@@ -235,16 +249,38 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const pathParts = location.pathname.split('/').filter(Boolean);
-const cid = (pathParts[0] === 'chat' && pathParts[1]) ? decodeURIComponent(pathParts[1]) : '';
+
+let cid = '';
+let invalidLink = false;
+if (pathParts[0] === 'chat' && pathParts[1]) {
+  try {
+    cid = decodeURIComponent(pathParts[1]).trim();
+    if (!cid) invalidLink = true;
+  } catch (e) {
+    invalidLink = true;
+  }
+}
 
 const DOUBLE_TICK = '<svg width="15" height="11" viewBox="0 0 16 11" aria-hidden="true"><path d="M11.07.66a.5.5 0 0 0-.7.04l-5.3 5.76-2.16-2.09a.5.5 0 1 0-.7.72l2.52 2.44a.5.5 0 0 0 .72-.02l5.66-6.15a.5.5 0 0 0-.04-.7zm3.4 0a.5.5 0 0 0-.7.04l-5.3 5.76-.86-.83a.5.5 0 1 0-.7.72l1.22 1.18a.5.5 0 0 0 .72-.02l5.66-6.15a.5.5 0 0 0-.04-.7z" fill="#53bdeb"/></svg>';
 
 let sending = false;
+let hasLoaded = false;
+let lastStateData = null;
+let loadSeq = 0;
 let timer = null;
 
+function stopPolling() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
 function fmtTime(ts) {
-  if (!ts) return '';
-  const d = new Date(ts * 1000);
+  if (ts === null || ts === undefined || ts === '') return '';
+  const n = Number(ts);
+  if (Number.isNaN(n)) return '';
+  const d = new Date(n * 1000);
   if (Number.isNaN(d.getTime())) return '';
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
@@ -259,13 +295,45 @@ function showBanner(text, isErr) {
   b.hidden = false;
 }
 
-function setDisabled(disabled) {
+function setAllDisabled(disabled) {
   $('#msgIn').disabled = disabled;
   $('#sendBtn').disabled = disabled;
   document.querySelectorAll('.chip').forEach(btn => { btn.disabled = disabled; });
 }
 
+function applyControls(d) {
+  if (!d || !hasLoaded) {
+    setAllDisabled(true);
+    return;
+  }
+  const optedOut = Boolean(d.opted_out);
+  const state = d.state || 'open';
+  const locked = optedOut || state === 'closed';
+
+  $('#msgIn').disabled = locked || sending;
+  $('#sendBtn').disabled = locked || sending;
+
+  if (locked || state === 'human') {
+    $('#chips').hidden = true;
+    document.querySelectorAll('.chip').forEach(btn => { btn.disabled = true; });
+  } else if (state === 'done') {
+    $('#chips').hidden = false;
+    document.querySelectorAll('.chip').forEach(btn => {
+      const isStop = btn.classList.contains('stop');
+      btn.hidden = !isStop;
+      btn.disabled = !isStop || sending;
+    });
+  } else {
+    $('#chips').hidden = false;
+    document.querySelectorAll('.chip').forEach(btn => {
+      btn.hidden = false;
+      btn.disabled = sending;
+    });
+  }
+}
+
 function renderState(d) {
+  lastStateData = d;
   const brand = d.brand || 'Dellivery';
   $('#avatar').textContent = brand.charAt(0).toUpperCase() || 'D';
   $('#hdrTitle').textContent = brand + ' Support';
@@ -273,70 +341,113 @@ function renderState(d) {
   $('#langBadge').textContent = d.lang || 'en';
   $('#stateBadge').textContent = d.state || 'open';
 
-  const optedOut = Boolean(d.opted_out);
-  setDisabled(optedOut || sending);
-  if (optedOut) {
+  applyControls(d);
+  if (d.opted_out) {
     showBanner('You have opted out (STOP). Further messages are disabled.', false);
+  } else if (d.state === 'closed') {
+    showBanner('This conversation is closed. Further messages are disabled.', false);
   }
 
   const list = $('#chatList');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
   const prevTop = list.scrollTop;
+  const msgs = d.messages || [];
 
-  list.innerHTML = (d.messages || []).map(m => {
-    const who = m.from === 'customer' ? 'customer' : (m.from === 'ops' ? 'ops' : 'agent');
-    const opsBadge = who === 'ops' ? '<span class="ops-tag">Ops</span><br>' : '';
-    const t = fmtTime(m.at);
-    const ticks = who === 'customer' ? DOUBLE_TICK : '';
-    return `<div class="bubble ${who}">${opsBadge}<span>${esc(m.text)}</span><div class="b-foot">${t ? `<span>${esc(t)}</span>` : ''}${ticks}</div></div>`;
-  }).join('');
+  if (!msgs.length) {
+    list.innerHTML = '<div class="chat-empty">No messages yet.</div>';
+  } else {
+    list.innerHTML = msgs.map(m => {
+      const who = m.from === 'customer' ? 'customer' : (m.from === 'ops' ? 'ops' : 'agent');
+      const opsBadge = who === 'ops' ? '<span class="ops-tag">Ops</span><br>' : '';
+      const t = fmtTime(m.at);
+      const ticks = who === 'customer' ? DOUBLE_TICK : '';
+      return `<div class="bubble ${who}">${opsBadge}<span>${esc(m.text)}</span><div class="b-foot">${t ? `<span>${esc(t)}</span>` : ''}${ticks}</div></div>`;
+    }).join('');
+  }
 
   list.scrollTop = atBottom ? list.scrollHeight : prevTop;
 }
 
-async function loadChat() {
-  if (!cid || document.hidden) return;
+async function loadChat(force) {
+  if (!cid || invalidLink || (document.hidden && !force)) return;
+  const seq = ++loadSeq;
   try {
     const res = await fetch('/api/chat/' + encodeURIComponent(cid));
-    if (!res.ok) {
-      showBanner('Unable to load conversation (' + res.status + ').', true);
+    if (seq !== loadSeq) return;
+    if (res.status === 404) {
+      stopPolling();
+      hasLoaded = false;
+      lastStateData = null;
+      setAllDisabled(true);
+      $('#chips').hidden = true;
+      $('#chatList').innerHTML = '<div class="chat-empty">Conversation not found.</div>';
+      showBanner('Conversation not found (404). Please check your link.', true);
       return;
     }
-    const data = await res.json();
-    if (!data.opted_out) showBanner('', false);
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (seq !== loadSeq) return;
+    if (!res.ok || !data) {
+      const detail = data && data.detail ? ': ' + data.detail : '';
+      showBanner('Unable to load conversation (' + res.status + detail + ').', true);
+      return;
+    }
+    hasLoaded = true;
+    if (!data.opted_out && data.state !== 'closed') showBanner('', false);
     renderState(data);
   } catch (err) {
+    if (seq !== loadSeq) return;
     showBanner('Network error while refreshing chat.', true);
   }
 }
 
 async function sendMessage(text, fromInput) {
   const clean = String(text || '').trim();
-  if (!clean || sending || !cid) return;
+  if (!clean) {
+    if (fromInput) $('#msgIn').value = '';
+    return;
+  }
+  if (sending || !cid || !hasLoaded) return;
   sending = true;
-  setDisabled(true);
+  setAllDisabled(true);
   try {
     const res = await fetch('/api/chat/' + encodeURIComponent(cid), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: clean }),
     });
+    if (res.status === 404) {
+      stopPolling();
+      hasLoaded = false;
+      lastStateData = null;
+      throw new Error('Conversation not found (404).');
+    }
+    const ct = res.headers.get('content-type') || '';
+    const errData = ct.includes('application/json') ? await res.json().catch(() => null) : null;
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || ('Send failed (' + res.status + ')'));
+      throw new Error((errData && errData.detail) || ('Send failed (' + res.status + ')'));
     }
     if (fromInput) $('#msgIn').value = '';
     showBanner('', false);
-    await loadChat();
+    sending = false;
+    await loadChat(true);
   } catch (err) {
     showBanner(err.message || 'Could not send message. Your draft was kept.', true);
   } finally {
     sending = false;
-    await loadChat();
+    applyControls(lastStateData);
   }
 }
 
-if (!cid) {
+if (invalidLink) {
+  $('#hdrSub').hidden = true;
+  $('#launcherBox').hidden = true;
+  $('#chips').hidden = true;
+  $('#comp').hidden = true;
+  $('#chatList').innerHTML = '<div class="chat-empty">Invalid chat link.</div>';
+  setAllDisabled(true);
+  showBanner('Invalid conversation link. Please verify the URL.', true);
+} else if (!cid) {
   $('#hdrSub').hidden = true;
   $('#chatList').hidden = true;
   $('#chips').hidden = true;
@@ -353,14 +464,20 @@ if (!cid) {
     sendMessage($('#msgIn').value, true);
   };
   document.querySelectorAll('.chip').forEach(btn => {
-    btn.onclick = () => sendMessage(btn.dataset.send, false);
+    btn.onclick = () => {
+      const payload = btn.dataset.send || '';
+      if (payload === 'STOP' && !window.confirm('Stop all delivery messages for this shipment?')) {
+        return;
+      }
+      sendMessage(payload, false);
+    };
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) loadChat();
+    if (!document.hidden && !sending && timer !== null) loadChat(false);
   });
-  loadChat();
+  loadChat(true);
   timer = setInterval(() => {
-    if (!document.hidden) loadChat();
+    if (!document.hidden && !sending) loadChat(false);
   }, 3000);
 }
 </script>

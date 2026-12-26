@@ -323,7 +323,7 @@ async def commit(
 async def handle(
     c: dict,
     text: str,
-    tms: TMS,
+    tms: TMS | None,
     today: dt.date | None = None,
     on_write: Callable[[str, str, str], None] | None = None,
     on_write_error: Callable[[str, str, dict, TMSError], None] | None = None,
@@ -332,6 +332,8 @@ async def handle(
     if c["opted_out"] or c["state"] in ("human", "closed"):
         event(c, "received", intent=None, lang=c.get("lang", "en"))
         return []
+    if tms is None:
+        raise ValueError("tms client is required")
 
     cfg = brand_cfg(c)
     allowed_langs = cfg.get("languages") or list(T)
@@ -411,7 +413,7 @@ async def handle(
                 c["state"] = "open"
                 return [say(c, "ask_date", dates=dates(today=today))]
 
-        if intent in ("cancel", "not_ordered") or (intent == "no" and "REFUSED" in c["reason"] and not plan):
+        if intent in ("cancel", "not_ordered") or (intent == "no" and "REFUSED" in c["reason"].upper() and not plan):
             if "rto" not in allowed:
                 event(c, "brand_policy_blocked", action="rto")
                 c["state"] = "human"
