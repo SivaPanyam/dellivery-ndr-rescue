@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dellivery Customer Chat</title>
+<style>
+  :root{
+    --wa-dark:#075e54;
+    --wa-teal:#128c7e;
+    --wa-bg:#efeae2;
+    --wa-out:#d9fdd3;
+    --wa-in:#ffffff;
+    --wa-ink:#111b21;
+    --wa-muted:#667781;
+    --wa-tick:#53bdeb;
+    --wa-line:#d1d7db;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    color:var(--wa-ink);
+    background:linear-gradient(180deg,#00a884 0,#00a884 128px,#d9dbd5 128px,#d9dbd5 100%);
+  }
+  .phone{
+    width:min(440px,100vw);
+    height:min(820px,100vh);
+    display:flex;
+    flex-direction:column;
+    background:var(--wa-bg);
+    box-shadow:0 12px 36px rgba(11,20,26,.22);
+    overflow:hidden;
+  }
+  @media(min-width:500px){
+    .phone{border-radius:16px;height:min(820px,94vh)}
+  }
+  .hdr{
+    background:var(--wa-dark);
+    color:#fff;
+    padding:10px 14px;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    flex-shrink:0;
+  }
+  .avatar{
+    width:38px;
+    height:38px;
+    border-radius:50%;
+    background:var(--wa-teal);
+    border:1px solid rgba(255,255,255,.35);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-weight:700;
+    font-size:16px;
+    flex-shrink:0;
+  }
+  .hdr-meta{min-width:0;flex:1}
+  .hdr-title{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hdr-sub{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;font-size:11px;opacity:.92}
+  .pill{
+    display:inline-block;
+    padding:1px 6px;
+    border-radius:999px;
+    background:rgba(255,255,255,.18);
+    font-weight:600;
+  }
+  .banner{
+    padding:8px 12px;
+    font-size:12px;
+    background:#fff3cd;
+    color:#664d03;
+    border-bottom:1px solid #ffe69c;
+    flex-shrink:0;
+  }
+  .banner.err{background:#f8d7da;color:#842029;border-color:#f5c2c7}
+  .chat-bg{
+    flex:1;
+    overflow-y:auto;
+    padding:14px 12px;
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    background-color:var(--wa-bg);
+    background-image:
+      radial-gradient(rgba(17,27,33,.04) 1px, transparent 1px),
+      radial-gradient(rgba(17,27,33,.03) 1px, transparent 1px);
+    background-size:24px 24px;
+    background-position:0 0,12px 12px;
+  }
+  .bubble{
+    max-width:82%;
+    padding:7px 10px 6px;
+    border-radius:10px;
+    box-shadow:0 1px 1px rgba(11,20,26,.12);
+    white-space:pre-wrap;
+    word-break:break-word;
+    position:relative;
+  }
+  .bubble.agent,.bubble.ops{
+    align-self:flex-start;
+    background:var(--wa-in);
+    border-top-left-radius:2px;
+  }
+  .bubble.customer{
+    align-self:flex-end;
+    background:var(--wa-out);
+    border-top-right-radius:2px;
+  }
+  .ops-tag{
+    display:inline-block;
+    font-size:10px;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:.03em;
+    color:#1d4ed8;
+    background:#dbeafe;
+    padding:1px 5px;
+    border-radius:4px;
+    margin-bottom:4px;
+  }
+  .b-foot{
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    gap:4px;
+    margin-top:3px;
+    font-size:10px;
+    color:var(--wa-muted);
+  }
+  .chips{
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px;
+    padding:8px 10px;
+    background:#f0f2f5;
+    border-top:1px solid var(--wa-line);
+    flex-shrink:0;
+  }
+  .chip{
+    border:1px solid #c6cfd4;
+    background:#fff;
+    color:var(--wa-dark);
+    border-radius:999px;
+    padding:5px 11px;
+    font:inherit;
+    font-size:12px;
+    font-weight:600;
+    cursor:pointer;
+  }
+  .chip:hover:not(:disabled){background:#e7f8f3;border-color:var(--wa-teal)}
+  .chip.stop{color:#b91c1c;border-color:#fca5a5}
+  .chip:disabled{opacity:.45;cursor:not-allowed}
+  .composer{
+    display:flex;
+    gap:8px;
+    padding:8px 10px;
+    background:#f0f2f5;
+    border-top:1px solid var(--wa-line);
+    flex-shrink:0;
+  }
+  .composer input{
+    flex:1;
+    border:1px solid var(--wa-line);
+    border-radius:20px;
+    padding:9px 14px;
+    font:inherit;
+    background:#fff;
+    color:var(--wa-ink);
+  }
+  .composer button{
+    border:0;
+    border-radius:20px;
+    padding:9px 16px;
+    font:inherit;
+    font-weight:600;
+    background:var(--wa-dark);
+    color:#fff;
+    cursor:pointer;
+  }
+  .composer button:disabled,.composer input:disabled{opacity:.55;cursor:not-allowed}
+  .launcher{padding:20px;display:flex;flex-direction:column;gap:12px}
+  .launcher input,.launcher button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--wa-line)}
+  .launcher button{background:var(--wa-dark);color:#fff;border-color:var(--wa-dark);font-weight:600;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="phone">
+  <header class="hdr">
+    <div class="avatar" id="avatar">D</div>
+    <div class="hdr-meta">
+      <div class="hdr-title" id="hdrTitle">Delivery Assistant</div>
+      <div class="hdr-sub" id="hdrSub">
+        <span class="pill" id="awbBadge">AWB: -</span>
+        <span class="pill" id="langBadge">en</span>
+        <span class="pill" id="stateBadge">open</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div id="launcherBox" class="launcher" hidden>
+    <p>Enter your conversation ID to continue your delivery chat.</p>
+    <form id="launchForm" style="display:flex;flex-direction:column;gap:10px">
+      <input id="launchCid" placeholder="Conversation ID" required autocomplete="off">
+      <button type="submit">Open Chat</button>
+    </form>
+  </div>
+
+  <main id="chatList" class="chat-bg" aria-live="polite"></main>
+
+  <div id="chips" class="chips">
+    <button type="button" class="chip" data-send="Morning">Morning</button>
+    <button type="button" class="chip" data-send="Afternoon">Afternoon</button>
+    <button type="button" class="chip" data-send="Evening">Evening</button>
+    <button type="button" class="chip" data-send="yes">Confirm</button>
+    <button type="button" class="chip" data-send="no">Change</button>
+    <button type="button" class="chip stop" data-send="STOP">STOP</button>
+  </div>
+
+  <form id="comp" class="composer">
+    <input id="msgIn" placeholder="Type a message" maxlength="1000" autocomplete="off" required>
+    <button id="sendBtn" type="submit">Send</button>
+  </form>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const pathParts = location.pathname.split('/').filter(Boolean);
+const cid = (pathParts[0] === 'chat' && pathParts[1]) ? decodeURIComponent(pathParts[1]) : '';
+
+const DOUBLE_TICK = '<svg width="15" height="11" viewBox="0 0 16 11" aria-hidden="true"><path d="M11.07.66a.5.5 0 0 0-.7.04l-5.3 5.76-2.16-2.09a.5.5 0 1 0-.7.72l2.52 2.44a.5.5 0 0 0 .72-.02l5.66-6.15a.5.5 0 0 0-.04-.7zm3.4 0a.5.5 0 0 0-.7.04l-5.3 5.76-.86-.83a.5.5 0 1 0-.7.72l1.22 1.18a.5.5 0 0 0 .72-.02l5.66-6.15a.5.5 0 0 0-.04-.7z" fill="#53bdeb"/></svg>';
+
+let sending = false;
+let timer = null;
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return hh + ':' + mm;
+}
+
+function showBanner(text, isErr) {
+  const b = $('#banner');
+  if (!text) { b.hidden = true; b.textContent = ''; b.classList.remove('err'); return; }
+  b.textContent = text;
+  b.classList.toggle('err', Boolean(isErr));
+  b.hidden = false;
+}
+
+function setDisabled(disabled) {
+  $('#msgIn').disabled = disabled;
+  $('#sendBtn').disabled = disabled;
+  document.querySelectorAll('.chip').forEach(btn => { btn.disabled = disabled; });
+}
+
+function renderState(d) {
+  const brand = d.brand || 'Dellivery';
+  $('#avatar').textContent = brand.charAt(0).toUpperCase() || 'D';
+  $('#hdrTitle').textContent = brand + ' Support';
+  $('#awbBadge').textContent = 'AWB: ' + (d.awb || '-');
+  $('#langBadge').textContent = d.lang || 'en';
+  $('#stateBadge').textContent = d.state || 'open';
+
+  const optedOut = Boolean(d.opted_out);
+  setDisabled(optedOut || sending);
+  if (optedOut) {
+    showBanner('You have opted out (STOP). Further messages are disabled.', false);
+  }
+
+  const list = $('#chatList');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  const prevTop = list.scrollTop;
+
+  list.innerHTML = (d.messages || []).map(m => {
+    const who = m.from === 'customer' ? 'customer' : (m.from === 'ops' ? 'ops' : 'agent');
+    const opsBadge = who === 'ops' ? '<span class="ops-tag">Ops</span><br>' : '';
+    const t = fmtTime(m.at);
+    const ticks = who === 'customer' ? DOUBLE_TICK : '';
+    return `<div class="bubble ${who}">${opsBadge}<span>${esc(m.text)}</span><div class="b-foot">${t ? `<span>${esc(t)}</span>` : ''}${ticks}</div></div>`;
+  }).join('');
+
+  list.scrollTop = atBottom ? list.scrollHeight : prevTop;
+}
+
+async function loadChat() {
+  if (!cid || document.hidden) return;
+  try {
+    const res = await fetch('/api/chat/' + encodeURIComponent(cid));
+    if (!res.ok) {
+      showBanner('Unable to load conversation (' + res.status + ').', true);
+      return;
+    }
+    const data = await res.json();
+    if (!data.opted_out) showBanner('', false);
+    renderState(data);
+  } catch (err) {
+    showBanner('Network error while refreshing chat.', true);
+  }
+}
+
+async function sendMessage(text, fromInput) {
+  const clean = String(text || '').trim();
+  if (!clean || sending || !cid) return;
+  sending = true;
+  setDisabled(true);
+  try {
+    const res = await fetch('/api/chat/' + encodeURIComponent(cid), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: clean }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || ('Send failed (' + res.status + ')'));
+    }
+    if (fromInput) $('#msgIn').value = '';
+    showBanner('', false);
+    await loadChat();
+  } catch (err) {
+    showBanner(err.message || 'Could not send message. Your draft was kept.', true);
+  } finally {
+    sending = false;
+    await loadChat();
+  }
+}
+
+if (!cid) {
+  $('#hdrSub').hidden = true;
+  $('#chatList').hidden = true;
+  $('#chips').hidden = true;
+  $('#comp').hidden = true;
+  $('#launcherBox').hidden = false;
+  $('#launchForm').onsubmit = e => {
+    e.preventDefault();
+    const v = $('#launchCid').value.trim();
+    if (v) location.href = '/chat/' + encodeURIComponent(v);
+  };
+} else {
+  $('#comp').onsubmit = e => {
+    e.preventDefault();
+    sendMessage($('#msgIn').value, true);
+  };
+  document.querySelectorAll('.chip').forEach(btn => {
+    btn.onclick = () => sendMessage(btn.dataset.send, false);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) loadChat();
+  });
+  loadChat();
+  timer = setInterval(() => {
+    if (!document.hidden) loadChat();
+  }, 3000);
+}
+</script>
+</body>
+</html>

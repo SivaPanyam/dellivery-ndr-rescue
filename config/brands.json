@@ -1,0 +1,5 @@
+{
+  "Sugar Cosmetics": {"actions": ["reattempt", "address", "rto"], "tone": "warm"},
+  "boAt": {"languages": ["en", "hinglish", "hi", "ta"], "tone": "concise"},
+  "Mamaearth": {"tone": "formal"}
+}

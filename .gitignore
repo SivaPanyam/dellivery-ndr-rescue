@@ -1,0 +1,7 @@
+ndr.db
+ndr.db-wal
+ndr.db-shm
+.pytest_cache/
+*.pyc
+__pycache__/
+.env
