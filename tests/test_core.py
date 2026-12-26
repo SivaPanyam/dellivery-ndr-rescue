@@ -361,3 +361,50 @@ def test_db_hmac_optout_and_voice_idempotency():
     assert main.follow_up(c, 3e6) is False
     assert sum(e.get("kind") == "voice_call_queued" for e in c["timeline"]) == 1
     database.close()
+
+
+def test_tms_nested_error_detail_formatting_and_pii_masking():
+    reset_rate_limits()
+
+    def fake(req):
+        if req.url.path == "/v1/bad-json":
+            return httpx.Response(
+                400,
+                json={"error": {"code": "BAD_JSON", "message": "Body is not JSON for 9876543210"}},
+            )
+        if req.url.path == "/v1/only-detail":
+            return httpx.Response(
+                422,
+                json={"error": {"detail": "Invalid email ravi@example.com"}},
+            )
+        if req.url.path == "/v1/long":
+            return httpx.Response(
+                400,
+                json={"error": {"code": "BAD_JSON", "message": "x" * 200}},
+            )
+        return httpx.Response(400, json={"error": {"unknown": "ignored"}})
+
+    async def run():
+        tms = TMS("k", transport=httpx.MockTransport(fake), backoff=0.0)
+        with pytest.raises(TMSError) as exc_bad:
+            await tms.request("POST", "/v1/bad-json")
+        msg = str(exc_bad.value)
+        assert msg == "400 on POST: BAD_JSON: Body is not JSON for [NUMBER]"
+        assert "9876543210" not in msg
+        assert "{" not in msg and "}" not in msg
+
+        with pytest.raises(TMSError) as exc_detail:
+            await tms.request("POST", "/v1/only-detail")
+        assert str(exc_detail.value) == "422 on POST: Invalid email [EMAIL]"
+        assert "ravi@example.com" not in str(exc_detail.value)
+
+        with pytest.raises(TMSError) as exc_long:
+            await tms.request("POST", "/v1/long")
+        assert len(str(exc_long.value).split("400 on POST: ", 1)[1]) == 120
+
+        with pytest.raises(TMSError) as exc_unknown:
+            await tms.request("POST", "/v1/other")
+        assert str(exc_unknown.value) == "400 on POST"
+        await tms.aclose()
+
+    asyncio.run(run())

@@ -125,6 +125,15 @@ class TMS:
         if not isinstance(data, dict):
             return ""
         detail = data.get("detail") or data.get("error") or data.get("message") or data.get("code") or ""
+        if isinstance(detail, dict):
+            code = detail.get("code")
+            msg = detail.get("message") or detail.get("detail") or detail.get("error")
+            if code and msg:
+                detail = f"{code}: {msg}"
+            elif msg or code:
+                detail = str(msg or code)
+            else:
+                detail = ""
         if not detail:
             return ""
         return nlu.mask(str(detail))[:120]
